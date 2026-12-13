@@ -1,0 +1,28 @@
+<svg width="512" height="512" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="obsidianBg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14161D"/>
+      <stop offset="100%" stop-color="#050507"/>
+    </linearGradient>
+    <linearGradient id="crimsonBorder" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF2A4D"/>
+      <stop offset="50%" stop-color="#9F1239"/>
+      <stop offset="100%" stop-color="#E11D48"/>
+    </linearGradient>
+    <linearGradient id="silverMetal" x1="16" y1="18" x2="48" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="50%" stop-color="#CBD5E1"/>
+      <stop offset="100%" stop-color="#94A3B8"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#obsidianBg)" stroke="url(#crimsonBorder)" stroke-width="2.4"/>
+  <circle cx="32" cy="32" r="20" stroke="#94A3B8" stroke-opacity="0.35" stroke-width="1.6"/>
+  <circle cx="32" cy="32" r="15" stroke="#E11D48" stroke-opacity="0.6" stroke-width="1.2"/>
+  <path d="M16 21V43M16 32H28M28 21V43" stroke="url(#silverMetal)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M33 43L40.5 21L48 43M35.8 36H45.2" stroke="url(#silverMetal)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M13 40C21 44 37 36 51 24" stroke="#E11D48" stroke-width="2.8" stroke-linecap="round"/>
+  <rect x="42" y="11" width="14" height="10" rx="3" fill="#E11D48"/>
+  <circle cx="46" cy="16" r="1.1" fill="#FFFFFF"/>
+  <circle cx="49" cy="16" r="1.1" fill="#FFFFFF"/>
+  <circle cx="52" cy="16" r="1.1" fill="#FFFFFF"/>
+</svg>

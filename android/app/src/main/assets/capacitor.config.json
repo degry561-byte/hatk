@@ -1,0 +1,13 @@
+{
+	"appId": "com.hat.social",
+	"appName": "HATK",
+	"webDir": "dist",
+	"backgroundColor": "#050507",
+	"server": {
+		"androidScheme": "https"
+	},
+	"android": {
+		"allowMixedContent": false,
+		"backgroundColor": "#050507"
+	}
+}

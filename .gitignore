@@ -1,0 +1,12 @@
+node_modules/
+build/
+dist/
+coverage/
+data/
+public/uploads/
+.DS_Store
+*.log
+*.keystore
+*.jks
+.env*
+!.env.example

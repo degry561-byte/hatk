@@ -1,0 +1,6 @@
+{
+  "name": "HATK",
+  "description": "HATK (هاتك) is a unified luxury social networking platform combining visual publishing, vertical Reels, opinion posts, real-time encrypted messaging, channels, communities, and live audio spaces.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
