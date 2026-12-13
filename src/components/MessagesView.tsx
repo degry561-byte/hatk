@@ -843,10 +843,10 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
   const BackIcon = lang === 'ar' ? ArrowRight : ArrowLeft;
 
   return (
-    <SurfaceCard className="overflow-hidden grid lg:grid-cols-12 h-[calc(100dvh-9.25rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] min-h-[420px] lg:h-[700px]">
+    <SurfaceCard className="overflow-hidden grid grid-cols-1 lg:grid-cols-12 w-full min-w-0 h-[calc(100dvh-9.25rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] min-h-[420px] lg:h-[700px]">
       {/* Left Conversation / Channel List */}
       <div
-        className={`lg:col-span-4 lg:border-e border-[#111426]/[0.07] dark:border-white/[0.08] flex flex-col min-h-0 ${
+        className={`min-w-0 w-full lg:col-span-4 lg:border-e border-[#111426]/[0.07] dark:border-white/[0.08] flex flex-col min-h-0 ${
           mobileThreadOpen ? 'hidden lg:flex' : 'flex'
         }`}
       >
@@ -1006,7 +1006,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
 
       {/* Right Active Thread or Channel Feed */}
       <div
-        className={`lg:col-span-8 flex flex-col min-h-0 ${
+        className={`min-w-0 w-full lg:col-span-8 flex flex-col min-h-0 ${
           mobileThreadOpen ? 'flex' : 'hidden lg:flex'
         }`}
       >

@@ -129,9 +129,9 @@ export const VoiceView: React.FC<VoiceViewProps> = ({
   };
 
   return (
-    <div className="grid xl:grid-cols-12 gap-5">
+    <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 w-full min-w-0">
       {/* Main Voice (رأي) Timeline */}
-      <div className="xl:col-span-8 space-y-4">
+      <div className="min-w-0 w-full xl:col-span-8 space-y-4">
         {/* Inline X-style Quick Opinion Composer */}
         <SurfaceCard className="p-4 sm:p-5 space-y-3.5">
           <div className="flex items-center justify-between gap-3">

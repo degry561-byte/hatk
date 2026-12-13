@@ -51,8 +51,11 @@ import { useAndroidSystem } from './hooks/useAndroidSystem';
 import { translations } from './i18n/translations';
 import {
   apiFetch,
+  getApiBaseUrl,
+  getCustomApiUrl,
   getFreshToken,
   getWebSocketUrl,
+  setCustomApiUrl,
   setMemoryToken,
 } from './lib/apiClient';
 
@@ -115,12 +118,21 @@ export default function App() {
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
-  const [loginIdentifier, setLoginIdentifier] = useState('admin');
-  const [loginPassword, setLoginPassword] = useState('admin123');
+  const [loginIdentifier, setLoginIdentifier] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [regUsername, setRegUsername] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regDisplayName, setRegDisplayName] = useState('');
+  const [serverConfigOpen, setServerConfigOpen] = useState(false);
+  const [serverUrlInput, setServerUrlInput] = useState(() => {
+    try {
+      return getCustomApiUrl() || getApiBaseUrl();
+    } catch {
+      return '';
+    }
+  });
+  const [serverUrlSaved, setServerUrlSaved] = useState('');
 
   // WebSocket state
   const wsRef = useRef<WebSocket | null>(null);
@@ -306,23 +318,30 @@ export default function App() {
         apiFetch<{ items: any[] }>(`/api/curated-feed?tab=${curatedTab}`),
       ]);
 
-      if (feedResult.status === 'rejected') {
-        throw feedResult.reason;
+      if (feedResult.status === 'fulfilled') {
+        setPosts(feedResult.value.posts || []);
+        setFeedHasMore(Boolean(feedResult.value.hasMore));
       }
-
-      setPosts(feedResult.value.posts);
-      setFeedHasMore(Boolean(feedResult.value.hasMore));
       if (storiesResult.status === 'fulfilled') {
-        setStories(storiesResult.value.stories);
+        setStories(storiesResult.value.stories || []);
       }
       if (expResult.status === 'fulfilled') {
-        setTrendingTags(expResult.value.trendingHashtags);
+        setTrendingTags(expResult.value.trendingHashtags || []);
       }
       if (spacesResult.status === 'fulfilled') {
-        setSpaces(spacesResult.value.spaces);
+        setSpaces(spacesResult.value.spaces || []);
       }
       if (curatedResult.status === 'fulfilled') {
         setCuratedItemsList(curatedResult.value.items || []);
+      }
+
+      if (feedResult.status === 'rejected' && curatedResult.status === 'rejected') {
+        throw feedResult.reason || curatedResult.reason;
+      } else if (feedResult.status === 'rejected') {
+        setFeedError(
+          (feedResult.reason as any)?.message ||
+            (lang === 'ar' ? 'تعذر تحميل التغذية الإخبارية.' : 'Failed to load feed.')
+        );
       }
 
       if (currentUser) {
@@ -465,7 +484,7 @@ export default function App() {
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'moderator';
 
   return (
-    <div className="min-h-screen overflow-x-clip bg-[#F6F7FA] dark:bg-[#050507] text-[#0B0C10] dark:text-[#F5F7FA] transition-colors">
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#F6F7FA] dark:bg-[#050507] text-[#0B0C10] dark:text-[#F5F7FA] transition-colors">
       {/* Branded HATK Splash Overlay while checking session */}
       <AnimatePresence>
         {!authReady && (
@@ -492,28 +511,31 @@ export default function App() {
       </AnimatePresence>
 
       {/* Mobile Luxury Obsidian Top Bar */}
-      <header className="lg:hidden sticky top-0 z-30 pt-safe px-safe bg-white/95 dark:bg-[#050507]/90 backdrop-blur-xl border-b border-slate-900/[0.07] dark:border-white/[0.08]">
-        <div className="h-[54px] px-3.5 flex items-center justify-between gap-2">
+      <header className="lg:hidden sticky top-0 inset-x-0 w-full max-w-full z-30 pt-safe px-safe bg-white/95 dark:bg-[#050507]/90 backdrop-blur-xl border-b border-slate-900/[0.07] dark:border-white/[0.08] overflow-hidden">
+        <div className="h-[54px] px-2.5 sm:px-3.5 w-full min-w-0 flex items-center justify-between gap-1.5">
           <button
             type="button"
             onClick={() => {
               setActiveHashtag('');
               setNav('home');
             }}
-            className="flex items-center gap-2 whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 whitespace-nowrap shrink-0 min-w-0"
           >
-            <HatLogo size={28} />
+            <HatLogo size={26} />
             <HatkWordmark size="sm" />
           </button>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5 sm:gap-1 min-w-0 shrink-0">
             {!currentUser && authReady && (
               <button
                 type="button"
-                onClick={() => setAuthModalOpen(true)}
-                className="min-h-[36px] px-2.5 rounded-xl bg-gradient-to-r from-[#EF4444] via-[#E11D48] to-[#9F1239] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shadow-sm shadow-[#E11D48]/30"
+                onClick={() => {
+                  setAuthError('');
+                  setAuthModalOpen(true);
+                }}
+                className="min-h-[34px] px-2 sm:px-2.5 rounded-xl bg-gradient-to-r from-[#EF4444] via-[#E11D48] to-[#9F1239] text-white text-[11px] sm:text-xs font-semibold flex items-center gap-1 whitespace-nowrap shadow-sm shadow-[#E11D48]/30"
               >
-                <LogIn className="w-3.5 h-3.5" />
+                <LogIn className="w-3.5 h-3.5 shrink-0" />
                 <span>{t.signInShort}</span>
               </button>
             )}
@@ -521,7 +543,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setNav('explore')}
-              className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
+              className={`min-h-[36px] min-w-[34px] sm:min-h-[40px] sm:min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
                 nav === 'explore'
                   ? 'bg-[#E11D48]/15 text-[#E11D48]'
                   : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06]'
@@ -534,7 +556,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setNav('admin')}
-                className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
+                className={`min-h-[36px] min-w-[34px] sm:min-h-[40px] sm:min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
                   nav === 'admin'
                     ? 'bg-[#E11D48]/15 text-[#E11D48]'
                     : 'text-slate-600 dark:text-slate-300'
@@ -547,14 +569,14 @@ export default function App() {
             <button
               type="button"
               onClick={() => setLang(lang === 'en' ? 'ar' : 'en')}
-              className="min-h-[40px] px-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] whitespace-nowrap"
+              className="min-h-[36px] px-1.5 sm:px-2 rounded-xl text-[11px] sm:text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] whitespace-nowrap"
             >
               {lang === 'ar' ? 'EN' : 'AR'}
             </button>
             <button
               type="button"
               onClick={() => setThemeMode(theme === 'light' ? 'dark' : 'light')}
-              className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06]"
+              className="min-h-[36px] min-w-[34px] sm:min-h-[40px] sm:min-w-[40px] rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06]"
               aria-label="Toggle theme"
             >
               {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
@@ -562,7 +584,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setNav('notifications')}
-              className={`relative min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
+              className={`relative min-h-[36px] min-w-[34px] sm:min-h-[40px] sm:min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
                 nav === 'notifications'
                   ? 'bg-[#E11D48]/15 text-[#E11D48]'
                   : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06]'
@@ -571,7 +593,7 @@ export default function App() {
             >
               <Bell className="w-4 h-4" />
               {unreadCount > 0 && (
-                <span className="absolute -top-0.5 -end-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#E11D48] text-white text-[10px] font-bold tabular-nums flex items-center justify-center ring-2 ring-white dark:ring-[#050507]">
+                <span className="absolute -top-0.5 -end-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[#E11D48] text-white text-[9px] font-bold tabular-nums flex items-center justify-center ring-2 ring-white dark:ring-[#050507]">
                   {unreadCount > 99 ? '99+' : unreadCount}
                 </span>
               )}
@@ -582,7 +604,7 @@ export default function App() {
 
       {/* Main Desktop + Mobile Container */}
       <div
-        className={`max-w-[1380px] mx-auto px-3 sm:px-6 lg:px-8 flex ${
+        className={`w-full max-w-[1380px] mx-auto px-2.5 sm:px-6 lg:px-8 flex ${
           compactMode ? 'gap-4' : 'gap-6'
         } pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-10 pt-3 lg:pt-6`}
       >
@@ -776,7 +798,7 @@ export default function App() {
         </aside>
 
         {/* Main Viewport */}
-        <main className="flex-1 min-w-0">
+        <main className="flex-1 w-full min-w-0">
           <AnimatePresence mode="wait">
             <motion.div
               key={nav}
@@ -784,13 +806,14 @@ export default function App() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              className="w-full min-w-0"
             >
               {nav === 'home' && (
-                <div className="grid xl:grid-cols-12 gap-5">
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 w-full min-w-0">
                   {/* Feed Column */}
-                  <div className="xl:col-span-8 space-y-4">
+                  <div className="min-w-0 w-full xl:col-span-8 space-y-4">
                     {/* Stories */}
-                    <SurfaceCard className="p-3.5 sm:p-4">
+                    <SurfaceCard className="p-3 sm:p-4">
                       <StoriesBar
                         stories={stories}
                         currentUser={currentUser}
@@ -803,7 +826,7 @@ export default function App() {
 
                     {/* Quick Compose + Smart Feed Tabs */}
                     <SurfaceCard className="p-3 sm:p-3.5 space-y-3">
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 w-full">
                         <MediaAvatar
                           src={currentUser?.avatarUrl}
                           name={currentUser?.displayName || 'HATK'}
@@ -813,7 +836,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={openCreateMenu}
-                          className="flex-1 min-h-[42px] px-4 rounded-xl bg-[#F6F7FA] dark:bg-[#0C0D12] border border-slate-900/[0.06] dark:border-white/[0.08] text-start text-xs sm:text-sm text-slate-500 dark:text-slate-400 hover:border-[#E11D48]/40 transition-colors truncate"
+                          className="flex-1 min-w-0 min-h-[42px] px-3.5 sm:px-4 rounded-xl bg-[#F6F7FA] dark:bg-[#0C0D12] border border-slate-900/[0.06] dark:border-white/[0.08] text-start text-xs sm:text-sm text-slate-500 dark:text-slate-400 hover:border-[#E11D48]/40 transition-colors truncate"
                         >
                           {lang === 'ar'
                             ? 'شارك صورة، ألبوم صور، أو فيديو في الرئيسية...'
@@ -1391,7 +1414,10 @@ export default function App() {
           <div className="flex rounded-xl bg-slate-100 dark:bg-[#0C0D12] border border-slate-900/[0.06] dark:border-white/[0.08] p-1">
             <button
               type="button"
-              onClick={() => setAuthTab('login')}
+              onClick={() => {
+                setAuthError('');
+                setAuthTab('login');
+              }}
               className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all ${
                 authTab === 'login'
                   ? 'bg-gradient-to-r from-[#E11D48] to-[#9F1239] text-white shadow-sm'
@@ -1402,7 +1428,10 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setAuthTab('register')}
+              onClick={() => {
+                setAuthError('');
+                setAuthTab('register');
+              }}
               className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all ${
                 authTab === 'register'
                   ? 'bg-gradient-to-r from-[#E11D48] to-[#9F1239] text-white shadow-sm'
@@ -1423,8 +1452,10 @@ export default function App() {
                 </label>
                 <input
                   type="text"
+                  autoComplete="username"
                   value={loginIdentifier}
                   onChange={(e) => setLoginIdentifier(e.target.value)}
+                  placeholder={lang === 'ar' ? 'username أو name@example.com' : 'username or email'}
                   required
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0C0D12] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#E11D48]"
                 />
@@ -1435,8 +1466,10 @@ export default function App() {
                 </label>
                 <input
                   type="password"
+                  autoComplete="current-password"
                   value={loginPassword}
                   onChange={(e) => setLoginPassword(e.target.value)}
+                  placeholder="••••••••"
                   required
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0C0D12] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#E11D48]"
                 />
@@ -1445,24 +1478,16 @@ export default function App() {
                 <LogIn className="w-4 h-4" />
                 {authLoading ? (lang === 'ar' ? 'جارٍ تسجيل الدخول...' : 'Signing in...') : (lang === 'ar' ? 'تسجيل الدخول' : 'Sign In')}
               </ActionButton>
-              <div className="pt-1">
-                <button
-                  type="button"
-                  onClick={() => handleLogin(undefined, 'admin', 'admin123')}
-                  className="w-full py-2.5 text-xs font-semibold text-[#E11D48] hover:bg-[#E11D48]/15 border border-[#E11D48]/25 bg-[#E11D48]/10 rounded-xl transition-colors"
-                >
-                  {lang === 'ar' ? 'دخول سريع كمسؤول النظام (Admin)' : 'Quick Admin Login (admin123)'}
-                </button>
-              </div>
             </form>
           ) : (
             <form onSubmit={handleRegister} className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                  {lang === 'ar' ? 'اسم المستخدم' : 'Username'}
+                  {lang === 'ar' ? 'اسم المستخدم (أحرف إنجليزية وأرقام فقط)' : 'Username (letters & numbers)'}
                 </label>
                 <input
                   type="text"
+                  autoComplete="username"
                   value={regUsername}
                   onChange={(e) => setRegUsername(e.target.value)}
                   required
@@ -1476,9 +1501,10 @@ export default function App() {
                 </label>
                 <input
                   type="text"
+                  autoComplete="name"
                   value={regDisplayName}
                   onChange={(e) => setRegDisplayName(e.target.value)}
-                  placeholder="e.g. HATK Member"
+                  placeholder={lang === 'ar' ? 'الاسم الظاهر في حسابك' : 'e.g. HATK Member'}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0C0D12] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#E11D48]"
                 />
               </div>
@@ -1488,6 +1514,7 @@ export default function App() {
                 </label>
                 <input
                   type="email"
+                  autoComplete="email"
                   value={regEmail}
                   onChange={(e) => setRegEmail(e.target.value)}
                   required
@@ -1497,13 +1524,16 @@ export default function App() {
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                  {lang === 'ar' ? 'كلمة المرور' : 'Password'}
+                  {lang === 'ar' ? 'كلمة المرور (6 أحرف على الأقل)' : 'Password (min 6 chars)'}
                 </label>
                 <input
                   type="password"
+                  autoComplete="new-password"
                   value={regPassword}
                   onChange={(e) => setRegPassword(e.target.value)}
                   required
+                  minLength={6}
+                  placeholder="••••••••"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0C0D12] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#E11D48]"
                 />
               </div>
@@ -1511,6 +1541,56 @@ export default function App() {
                 {authLoading ? (lang === 'ar' ? 'جارٍ إنشاء الحساب...' : 'Creating account...') : (lang === 'ar' ? 'إنشاء حساب جديد' : 'Create Account')}
               </ActionButton>
             </form>
+          )}
+
+          {/* Optional Server Endpoint Setting for Native Android App */}
+          {(Capacitor.isNativePlatform() || authError) && (
+            <div className="pt-1 border-t border-slate-900/[0.06] dark:border-white/[0.08]">
+              <button
+                type="button"
+                onClick={() => setServerConfigOpen((v) => !v)}
+                className="text-xs text-slate-500 dark:text-slate-400 hover:text-[#E11D48] font-medium flex items-center gap-1.5"
+              >
+                <Globe className="w-3.5 h-3.5" />
+                {lang === 'ar' ? 'إعداد رابط الخادم (Server URL)' : 'Configure Server URL'}
+              </button>
+              {serverConfigOpen && (
+                <div className="mt-2 space-y-2">
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={serverUrlInput}
+                    onChange={(e) => {
+                      setServerUrlInput(e.target.value);
+                      setServerUrlSaved('');
+                    }}
+                    placeholder="https://your-hatk-server.com"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0C0D12] text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#E11D48]"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        try {
+                          setCustomApiUrl(serverUrlInput);
+                          setAuthError('');
+                          setServerUrlSaved(lang === 'ar' ? 'تم حفظ رابط الخادم' : 'Server URL saved');
+                          loadHomeData();
+                        } catch (err: any) {
+                          setAuthError(err?.message || 'Invalid URL');
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#E11D48]/15 text-[#E11D48] text-xs font-semibold"
+                    >
+                      {lang === 'ar' ? 'حفظ والاتصال' : 'Save & Connect'}
+                    </button>
+                    {serverUrlSaved && (
+                      <span className="text-[11px] text-emerald-500 font-medium">{serverUrlSaved}</span>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
 
           <ActionButton

@@ -13,7 +13,7 @@ export function useAndroidSystem(
   onHardwareBack: () => boolean
 ) {
   useEffect(() => {
-    const color = theme === 'dark' ? '#111426' : '#F4F5FA';
+    const color = theme === 'dark' ? '#050507' : '#F6F7FA';
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute('content', color);

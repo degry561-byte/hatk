@@ -16,6 +16,8 @@
   }
 
   html {
+    width: 100%;
+    max-width: 100%;
     -webkit-tap-highlight-color: transparent;
     scroll-behavior: smooth;
     overflow-x: clip;
@@ -27,10 +29,18 @@
   }
 
   body {
+    width: 100%;
+    max-width: 100%;
     font-family: var(--font-sans);
     overscroll-behavior-y: contain;
     overflow-x: clip;
     text-rendering: optimizeLegibility;
+  }
+
+  #root {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip;
   }
 
   button, a, [role="button"] {

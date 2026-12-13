@@ -120,11 +120,13 @@ export async function registerUser(params: {
 
   const createdUser = await withTableLock('users', async () => {
     const users = await readTableDirect<UserRecord>('users');
-    const existing = users.find(
-      (u) => u.username === cleanedUsername || u.email.toLowerCase() === cleanedEmail
-    );
-    if (existing) {
-      throw new Error('اسم المستخدم أو البريد الإلكتروني مستخدم مسبقاً');
+    const duplicateEmail = users.find((u) => u.email.toLowerCase() === cleanedEmail);
+    if (duplicateEmail) {
+      throw new Error('هذا البريد الإلكتروني مسجل مسبقاً، يمكنك تسجيل الدخول مباشرة');
+    }
+    const duplicateUsername = users.find((u) => u.username === cleanedUsername);
+    if (duplicateUsername) {
+      throw new Error('اسم المستخدم مستخدم مسبقاً، اختر اسماً آخر');
     }
 
     const maxId = users.reduce((m, u) => Math.max(m, u.id || 0), 0);

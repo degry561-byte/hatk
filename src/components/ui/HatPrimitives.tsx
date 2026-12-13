@@ -7,7 +7,7 @@ export const SurfaceCard: React.FC<{
   className?: string;
 }> = ({ children, className = '' }) => (
   <div
-    className={`bg-white dark:bg-[#111216] border border-slate-900/[0.07] dark:border-white/[0.08] rounded-2xl transition-colors duration-150 ${className}`}
+    className={`min-w-0 max-w-full bg-white dark:bg-[#111216] border border-slate-900/[0.07] dark:border-white/[0.08] rounded-2xl transition-colors duration-150 ${className}`}
   >
     {children}
   </div>
@@ -60,7 +60,7 @@ export const SegmentedTabs: React.FC<{
 }> = ({ items, value, onChange, fullWidth = false }) => (
   <div
     role="tablist"
-    className={`flex items-center gap-1.5 bg-[#F6F7FA] dark:bg-[#0C0D12] p-1 rounded-2xl border border-slate-900/[0.06] dark:border-white/[0.08] overflow-x-auto no-scrollbar ${
+    className={`max-w-full flex items-center gap-1.5 bg-[#F6F7FA] dark:bg-[#0C0D12] p-1 rounded-2xl border border-slate-900/[0.06] dark:border-white/[0.08] overflow-x-auto no-scrollbar ${
       fullWidth ? 'w-full' : ''
     }`}
   >
@@ -216,11 +216,11 @@ export const ErrorBanner: React.FC<{
 }> = ({ message, onRetry, retryLabel = 'Retry' }) => (
   <div
     role="alert"
-    className="rounded-2xl border border-[#E11D48]/30 bg-[#E11D48]/10 px-4 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm text-rose-700 dark:text-rose-200"
+    className="w-full min-w-0 rounded-2xl border border-[#E11D48]/30 bg-[#E11D48]/10 px-3.5 py-3 flex flex-wrap items-center justify-between gap-2.5 text-xs sm:text-sm text-rose-700 dark:text-rose-200"
   >
-    <div className="flex items-center gap-2.5 min-w-0">
-      <AlertCircle className="w-4 h-4 shrink-0 text-[#E11D48]" />
-      <span className="truncate">{message}</span>
+    <div className="flex items-start gap-2 min-w-0 flex-1">
+      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#E11D48]" />
+      <span className="break-words leading-relaxed">{message}</span>
     </div>
     {onRetry && (
       <button

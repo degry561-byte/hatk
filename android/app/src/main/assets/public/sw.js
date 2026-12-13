@@ -87,7 +87,7 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "revision": "222779a1da7b3458ab2319caa3866b70"
   }, {
     "url": "index.html",
-    "revision": "3a9f43cee66727608b4d0576e7a519e0"
+    "revision": "3dc16c2dfb8cbe3353b27fbb11625958"
   }, {
     "url": "icon.svg",
     "revision": "7050e11380e7f91eb610cb670ad3dc53"
@@ -101,16 +101,25 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "url": "apple-touch-icon.png",
     "revision": "222779a1da7b3458ab2319caa3866b70"
   }, {
-    "url": "assets/web-kGI6-Xjc.js",
+    "url": "assets/web-DMM1EdKv.js",
     "revision": null
   }, {
-    "url": "assets/index-DixpBVft.js",
+    "url": "assets/index-D_PcpP5l.css",
     "revision": null
   }, {
-    "url": "assets/index-092qkCeu.css",
+    "url": "assets/index-BJUR8l5T.js",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/image_eeda993f.png",
     "revision": null
   }, {
     "url": "assets/aistudio/image_af18f5eb.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/image_a04f4513.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/image_27cc5e6c.png",
     "revision": null
   }, {
     "url": "assets/aistudio/image_1b646781.png",

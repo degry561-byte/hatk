@@ -550,9 +550,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 onClick={() => {
                   if (navigator.share) {
                     navigator.share({ title: displayName, url: window.location.href }).catch(() => {});
-                  } else {
-                    navigator.clipboard.writeText(window.location.href);
-                    alert(lang === 'ar' ? 'تم نسخ رابط الملف الشخصي' : 'Profile link copied');
+                  } else if (navigator.clipboard) {
+                    navigator.clipboard.writeText(window.location.href).catch(() => {});
                   }
                 }}
                 className="w-10 h-10 rounded-xl bg-[#16181F] border border-white/10 flex items-center justify-center text-white hover:bg-white/10"

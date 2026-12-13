@@ -208,8 +208,8 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
           </SurfaceCard>
 
           {/* Content Breakdown & Top Content */}
-          <div className="grid lg:grid-cols-12 gap-5">
-            <SurfaceCard className="lg:col-span-5 p-5 space-y-3">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 w-full min-w-0">
+            <SurfaceCard className="min-w-0 w-full lg:col-span-5 p-5 space-y-3">
               <h2 className="font-display font-bold text-base text-[#111426] dark:text-[#F4F5FA]">
                 {isAr ? 'التوزيع حسب نوع المحتوى' : 'Performance by Format'}
               </h2>
@@ -237,7 +237,7 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
               </div>
             </SurfaceCard>
 
-            <SurfaceCard className="lg:col-span-7 p-5 space-y-3">
+            <SurfaceCard className="min-w-0 w-full lg:col-span-7 p-5 space-y-3">
               <h2 className="font-display font-bold text-base text-[#111426] dark:text-[#F4F5FA]">
                 {isAr ? 'أفضل المنشورات أداءً' : 'Top Performing Content'}
               </h2>

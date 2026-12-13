@@ -153,7 +153,11 @@ apiRouter.use(async (_req, _res, next) => {
   }
 });
 
-// ==================== HATK INDEPENDENT AUTH ====================
+// ==================== HATK HEALTH & INDEPENDENT AUTH ====================
+
+apiRouter.get('/health', (_req, res) => {
+  res.json({ ok: true, service: 'HATK', timestamp: new Date().toISOString() });
+});
 
 apiRouter.post('/auth/register', async (req, res) => {
   try {

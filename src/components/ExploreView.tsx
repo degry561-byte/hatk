@@ -612,7 +612,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   }, [shortVideos, categoryFilter, query]);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 w-full min-w-0">
       {/* Search + Unified Content & Category Filters */}
       <SurfaceCard className="p-3.5 sm:p-4 space-y-3.5">
         <div className="relative">

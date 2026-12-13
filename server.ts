@@ -99,11 +99,16 @@ async function startServer() {
     if (
       origin === 'https://localhost' ||
       origin === 'http://localhost' ||
-      origin === 'capacitor://localhost'
+      origin === 'capacitor://localhost' ||
+      origin === 'http://127.0.0.1'
     ) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Authorization, Content-Type, Accept, Cache-Control, Pragma, X-Requested-With'
+      );
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     }
     if (req.method === 'OPTIONS') {
@@ -120,6 +125,15 @@ async function startServer() {
   app.use(
     '/uploads',
     (req: express.Request, res: express.Response, next: express.NextFunction) => {
+      const origin = req.headers.origin;
+      if (
+        origin === 'https://localhost' ||
+        origin === 'http://localhost' ||
+        origin === 'capacitor://localhost'
+      ) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+      }
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         return res.status(405).json({ error: 'Method not allowed' });
       }

@@ -40,20 +40,47 @@ function validateRemoteUrl(raw: string): string {
   return parsed.toString().replace(/\/+$/, '');
 }
 
+const DEFAULT_CLOUD_BASE_URL =
+  'https://ais-pre-ile3tcad3xkzhi7m4it65r-427412415105.europe-west2.run.app';
+
 export function getApiBaseUrl(): string {
+  // 1. User runtime custom override (saved in settings or local storage)
+  if (typeof localStorage !== 'undefined') {
+    const custom = localStorage.getItem('hatk_custom_api_url');
+    if (custom && custom.trim()) {
+      try {
+        return validateRemoteUrl(custom.trim());
+      } catch {
+        // invalid custom URL, continue fallback
+      }
+    }
+  }
+
+  // 2. Build-time environment variable (if configured)
   const configured =
     typeof import.meta !== 'undefined' && import.meta.env
       ? import.meta.env.VITE_API_BASE_URL
       : '';
   const trimmedConfigured = typeof configured === 'string' ? configured.trim() : '';
 
-  if (Capacitor.isNativePlatform()) {
-    if (trimmedConfigured) {
+  if (trimmedConfigured) {
+    try {
       return validateRemoteUrl(trimmedConfigured);
+    } catch {
+      // ignore malformed and fall back
     }
+  }
+
+  // 3. Native mobile device (Capacitor Android)
+  if (Capacitor.isNativePlatform()) {
     const windowOrigin =
       typeof window !== 'undefined' ? window.location.origin : '';
-    if (windowOrigin && !windowOrigin.startsWith('capacitor://')) {
+    if (
+      windowOrigin &&
+      !windowOrigin.startsWith('capacitor://') &&
+      !windowOrigin.startsWith('http://localhost') &&
+      !windowOrigin.startsWith('https://localhost')
+    ) {
       try {
         const parsedOrigin = new URL(windowOrigin);
         if (
@@ -63,34 +90,36 @@ export function getApiBaseUrl(): string {
           return parsedOrigin.toString().replace(/\/+$/, '');
         }
       } catch {
-        // Fall through to configuration error
+        // Fall through to default cloud backend
       }
     }
-    throw new ApiConfigError(
-      'HATK Android configuration error: VITE_API_BASE_URL is not set. Configure VITE_API_BASE_URL in .env before building the Android app.'
-    );
+
+    // Default to the official cloud backend so the mobile app works immediately without any manual configuration!
+    return DEFAULT_CLOUD_BASE_URL;
   }
 
-  if (trimmedConfigured) {
-    try {
-      const parsed = new URL(trimmedConfigured);
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-        return parsed.toString().replace(/\/+$/, '');
-      }
-    } catch {
-      // Ignore malformed non-URL VITE_API_BASE_URL on web and use same-origin
-    }
-  }
+  // 4. Web browser running same-origin
   return '';
 }
 
-export function getApiConfigError(): string | null {
-  try {
-    getApiBaseUrl();
-    return null;
-  } catch (err: any) {
-    return err?.message || 'API base URL configuration error';
+export function getCustomApiUrl(): string {
+  if (typeof localStorage === 'undefined') return '';
+  return localStorage.getItem('hatk_custom_api_url') || '';
+}
+
+export function setCustomApiUrl(url: string) {
+  if (typeof localStorage === 'undefined') return;
+  const trimmed = url.trim();
+  if (!trimmed) {
+    localStorage.removeItem('hatk_custom_api_url');
+    return;
   }
+  const validated = validateRemoteUrl(trimmed);
+  localStorage.setItem('hatk_custom_api_url', validated);
+}
+
+export function getApiConfigError(): string | null {
+  return null;
 }
 
 export function resolveMediaUrl(url?: string): string {
@@ -154,7 +183,8 @@ export async function apiFetch<T = any>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const targetUrl = path.startsWith('http') ? path : `${getApiBaseUrl()}${path}`;
+  const baseUrl = getApiBaseUrl();
+  const targetUrl = path.startsWith('http') ? path : `${baseUrl}${path}`;
   const method = (options.method || 'GET').toUpperCase();
   const fetchInit: RequestInit = {
     ...options,
@@ -162,7 +192,7 @@ export async function apiFetch<T = any>(
     ...(method === 'GET' && !options.cache ? { cache: 'no-store' as RequestCache } : {}),
   };
 
-  const maxAttempts = method === 'GET' ? 3 : 1;
+  const maxAttempts = method === 'GET' ? 2 : 1;
   let lastError: Error | null = null;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -174,7 +204,14 @@ export async function apiFetch<T = any>(
     try {
       res = await fetch(targetUrl, fetchInit);
     } catch (err: any) {
-      lastError = err instanceof Error ? err : new Error('Network request failed');
+      const msg = err?.message || '';
+      if (Capacitor.isNativePlatform() || /Failed to fetch|NetworkError|Load failed/i.test(msg)) {
+        lastError = new Error(
+          'تعذر الاتصال بخادم HATK. تأكد من الإنترنت أو من أن رابط الخادم عام ومفتوح بدون بوابة دخول.'
+        );
+      } else {
+        lastError = err instanceof Error ? err : new Error('Network request failed');
+      }
       if (attempt < maxAttempts - 1) continue;
       throw lastError;
     }
@@ -183,7 +220,16 @@ export async function apiFetch<T = any>(
       return {} as T;
     }
 
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
     const rawText = await res.text();
+    const looksLikeHtml = contentType.includes('text/html') || rawText.trim().startsWith('<');
+
+    if (looksLikeHtml) {
+      throw new Error(
+        'رابط الخادم يعيد صفحة ويب محمية بدلاً من واجهة API. يرجى نشر الخادم على استضافة عامة وإدخال رابطه في إعدادات الخادم.'
+      );
+    }
+
     let data: any = {};
     if (rawText) {
       try {
