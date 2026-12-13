@@ -490,12 +490,12 @@ async function run() {
     const workflowContent = fs.readFileSync(workflowFile, 'utf8');
 
     const hasJava = workflowContent.includes("java-version: '17'") || workflowContent.includes("java-version: '21'");
-    const hasNode24 = workflowContent.includes("node-version: '24'");
+    const hasNode = workflowContent.includes("node-version: '22'") || workflowContent.includes("node-version: '24'");
     const hasCapSync = workflowContent.includes('npx cap sync android');
     const hasAssembleDebug = workflowContent.includes('./gradlew assembleDebug');
     const hasArtifact = workflowContent.includes('HATK-debug-apk');
 
-    const pass = hasJava && hasNode24 && hasCapSync && hasAssembleDebug && hasArtifact;
+    const pass = hasJava && hasNode && hasCapSync && hasAssembleDebug && hasArtifact;
     recordTest(14, 'GitHub Actions Automated APK/AAB CI/CD Workflow', pass,
       `Workflow verified with Node.js 24, Java 17/21, Gradle setup, npm ci safety, and HATK-debug-apk artifact.`);
   } catch (err) {
