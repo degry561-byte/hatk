@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { handleMobileStandaloneRequest } from './mobileStandaloneEngine';
 
 export class ApiConfigError extends Error {
   constructor(message: string) {
@@ -18,30 +19,37 @@ function isLocalhostHost(hostname: string): boolean {
   );
 }
 
+export function isAiStudioPreviewHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return /^ais-(dev|pre)-.+\.run\.app$/i.test(host);
+}
+
 function validateRemoteUrl(raw: string): string {
   let parsed: URL;
   try {
     parsed = new URL(raw);
   } catch {
     throw new ApiConfigError(
-      'Invalid VITE_API_BASE_URL configuration: must be a valid http(s) server URL.'
+      'صيغة رابط الخادم غير صحيحة. يجب أن يبدأ بـ https:// أو http://'
     );
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new ApiConfigError(
-      'Invalid VITE_API_BASE_URL configuration: only http:// or https:// is supported.'
+      'صيغة رابط الخادم غير مدعومة. استخدم https:// أو http://'
     );
   }
   if (isLocalhostHost(parsed.hostname)) {
     throw new ApiConfigError(
-      'Invalid Android API configuration: localhost cannot be used on a mobile device to reach a remote HATK server. Set VITE_API_BASE_URL to your deployed server URL.'
+      'لا يمكن استخدام localhost على الهاتف. أدخل رابط الخادم العام المنشور عبر HTTPS أو استخدم وضع الهاتف المحلي.'
+    );
+  }
+  if (Capacitor.isNativePlatform() && isAiStudioPreviewHost(parsed.hostname)) {
+    throw new ApiConfigError(
+      'روابط معاينة AI Studio (ais-pre / ais-dev) محمية بملفات تعريف الارتباط ولا تعمل داخل تطبيق APK. استخدم وضع الهاتف المحلي أو انشر الخادم على استضافة عامة.'
     );
   }
   return parsed.toString().replace(/\/+$/, '');
 }
-
-const DEFAULT_CLOUD_BASE_URL =
-  'https://ais-pre-ile3tcad3xkzhi7m4it65r-427412415105.europe-west2.run.app';
 
 export function getApiBaseUrl(): string {
   // 1. User runtime custom override (saved in settings or local storage)
@@ -51,12 +59,13 @@ export function getApiBaseUrl(): string {
       try {
         return validateRemoteUrl(custom.trim());
       } catch {
-        // invalid custom URL, continue fallback
+        // Purge broken/sandbox custom URL so the Android app never remains stuck
+        localStorage.removeItem('hatk_custom_api_url');
       }
     }
   }
 
-  // 2. Build-time environment variable (if configured)
+  // 2. Build-time environment variable (only if set to a public HTTPS HATK backend)
   const configured =
     typeof import.meta !== 'undefined' && import.meta.env
       ? import.meta.env.VITE_API_BASE_URL
@@ -67,11 +76,11 @@ export function getApiBaseUrl(): string {
     try {
       return validateRemoteUrl(trimmedConfigured);
     } catch {
-      // ignore malformed and fall back
+      // Ignore localhost or private AI Studio sandbox URLs on native builds
     }
   }
 
-  // 3. Native mobile device (Capacitor Android)
+  // 3. Native mobile device (Capacitor Android): check if hosted remotely, else run On-Device Standalone Mode
   if (Capacitor.isNativePlatform()) {
     const windowOrigin =
       typeof window !== 'undefined' ? window.location.origin : '';
@@ -85,26 +94,38 @@ export function getApiBaseUrl(): string {
         const parsedOrigin = new URL(windowOrigin);
         if (
           (parsedOrigin.protocol === 'http:' || parsedOrigin.protocol === 'https:') &&
-          !isLocalhostHost(parsedOrigin.hostname)
+          !isLocalhostHost(parsedOrigin.hostname) &&
+          !isAiStudioPreviewHost(parsedOrigin.hostname)
         ) {
           return parsedOrigin.toString().replace(/\/+$/, '');
         }
       } catch {
-        // Fall through to default cloud backend
+        // Fall through to standalone mobile mode
       }
     }
 
-    // Default to the official cloud backend so the mobile app works immediately without any manual configuration!
-    return DEFAULT_CLOUD_BASE_URL;
+    // Empty string in native mode triggers On-Device Standalone Engine
+    return '';
   }
 
   // 4. Web browser running same-origin
   return '';
 }
 
+export function isStandaloneMobileMode(): boolean {
+  return Capacitor.isNativePlatform() && !getApiBaseUrl();
+}
+
 export function getCustomApiUrl(): string {
   if (typeof localStorage === 'undefined') return '';
-  return localStorage.getItem('hatk_custom_api_url') || '';
+  const raw = localStorage.getItem('hatk_custom_api_url') || '';
+  if (!raw) return '';
+  try {
+    return validateRemoteUrl(raw);
+  } catch {
+    localStorage.removeItem('hatk_custom_api_url');
+    return '';
+  }
 }
 
 export function setCustomApiUrl(url: string) {
@@ -112,10 +133,20 @@ export function setCustomApiUrl(url: string) {
   const trimmed = url.trim();
   if (!trimmed) {
     localStorage.removeItem('hatk_custom_api_url');
+    // Clear remote session token when switching back to local mobile mode
+    const curTok = localStorage.getItem('hat_session_token');
+    if (curTok && !curTok.startsWith('hatk_local_')) {
+      setMemoryToken(null);
+    }
     return;
   }
   const validated = validateRemoteUrl(trimmed);
   localStorage.setItem('hatk_custom_api_url', validated);
+  // Clear local session token when connecting to a remote server
+  const curTok = localStorage.getItem('hat_session_token');
+  if (curTok && curTok.startsWith('hatk_local_')) {
+    setMemoryToken(null);
+  }
 }
 
 export function getApiConfigError(): string | null {
@@ -171,6 +202,10 @@ export async function apiFetch<T = any>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
+  if (isStandaloneMobileMode()) {
+    return handleMobileStandaloneRequest<T>(path, options);
+  }
+
   const token = await getFreshToken();
   const headers = new Headers(options.headers || {});
   if (!headers.has('Accept')) {
@@ -207,7 +242,7 @@ export async function apiFetch<T = any>(
       const msg = err?.message || '';
       if (Capacitor.isNativePlatform() || /Failed to fetch|NetworkError|Load failed/i.test(msg)) {
         lastError = new Error(
-          'تعذر الاتصال بخادم HATK. تأكد من الإنترنت أو من أن رابط الخادم عام ومفتوح بدون بوابة دخول.'
+          'تعذر الاتصال بخادم HATK. تأكد من الإنترنت أو من أن رابط الخادم عام ومفتوح، أو اختر "استخدام وضع الهاتف المحلي".'
         );
       } else {
         lastError = err instanceof Error ? err : new Error('Network request failed');
@@ -226,7 +261,7 @@ export async function apiFetch<T = any>(
 
     if (looksLikeHtml) {
       throw new Error(
-        'رابط الخادم يعيد صفحة ويب محمية بدلاً من واجهة API. يرجى نشر الخادم على استضافة عامة وإدخال رابطه في إعدادات الخادم.'
+        'رابط الخادم يعيد صفحة ويب محمية بدلاً من واجهة API. اختر "استخدام وضع الهاتف المحلي" أو أدخل رابط خادم منشور بشكل عام.'
       );
     }
 

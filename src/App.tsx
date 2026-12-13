@@ -55,6 +55,7 @@ import {
   getCustomApiUrl,
   getFreshToken,
   getWebSocketUrl,
+  isStandaloneMobileMode,
   setCustomApiUrl,
   setMemoryToken,
 } from './lib/apiClient';
@@ -238,9 +239,9 @@ export default function App() {
     checkAuthSession();
   }, [checkAuthSession]);
 
-  // WebSocket connection when authenticated
+  // WebSocket connection when authenticated against a remote/web backend
   useEffect(() => {
-    if (!currentUser) {
+    if (!currentUser || isStandaloneMobileMode()) {
       wsRef.current?.close();
       wsRef.current = null;
       return;
@@ -1545,14 +1546,21 @@ export default function App() {
 
           {/* Optional Server Endpoint Setting for Native Android App */}
           {(Capacitor.isNativePlatform() || authError) && (
-            <div className="pt-1 border-t border-slate-900/[0.06] dark:border-white/[0.08]">
+            <div className="pt-2 border-t border-slate-900/[0.06] dark:border-white/[0.08] space-y-2">
+              {isStandaloneMobileMode() && (
+                <div className="text-[11px] text-emerald-500/90 font-medium">
+                  {lang === 'ar'
+                    ? '✓ وضع الهاتف المحلي مفعّل — يعمل التطبيق مباشرة بدون خادم خارجي.'
+                    : '✓ On-Device Local Mode active — works offline without an external server.'}
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => setServerConfigOpen((v) => !v)}
                 className="text-xs text-slate-500 dark:text-slate-400 hover:text-[#E11D48] font-medium flex items-center gap-1.5"
               >
                 <Globe className="w-3.5 h-3.5" />
-                {lang === 'ar' ? 'إعداد رابط الخادم (Server URL)' : 'Configure Server URL'}
+                {lang === 'ar' ? 'إعداد رابط الخادم السحابي (اختياري)' : 'Configure Cloud Server URL (Optional)'}
               </button>
               {serverConfigOpen && (
                 <div className="mt-2 space-y-2">
@@ -1567,14 +1575,18 @@ export default function App() {
                     placeholder="https://your-hatk-server.com"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0C0D12] text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#E11D48]"
                   />
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => {
                         try {
                           setCustomApiUrl(serverUrlInput);
                           setAuthError('');
-                          setServerUrlSaved(lang === 'ar' ? 'تم حفظ رابط الخادم' : 'Server URL saved');
+                          setServerUrlSaved(
+                            serverUrlInput.trim()
+                              ? (lang === 'ar' ? 'تم حفظ رابط الخادم' : 'Server URL saved')
+                              : (lang === 'ar' ? 'تم تفعيل وضع الهاتف المحلي' : 'Local device mode active')
+                          );
                           loadHomeData();
                         } catch (err: any) {
                           setAuthError(err?.message || 'Invalid URL');
@@ -1584,10 +1596,30 @@ export default function App() {
                     >
                       {lang === 'ar' ? 'حفظ والاتصال' : 'Save & Connect'}
                     </button>
-                    {serverUrlSaved && (
-                      <span className="text-[11px] text-emerald-500 font-medium">{serverUrlSaved}</span>
+                    {Capacitor.isNativePlatform() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomApiUrl('');
+                          setServerUrlInput('');
+                          setAuthError('');
+                          setCurrentUser(null);
+                          setServerUrlSaved(
+                            lang === 'ar'
+                              ? 'تم التبديل إلى وضع الهاتف المحلي'
+                              : 'Switched to local device mode'
+                          );
+                          loadHomeData();
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-500 text-xs font-semibold"
+                      >
+                        {lang === 'ar' ? 'استخدام وضع الهاتف المحلي' : 'Use Local Device Mode'}
+                      </button>
                     )}
                   </div>
+                  {serverUrlSaved && (
+                    <div className="text-[11px] text-emerald-500 font-medium">{serverUrlSaved}</div>
+                  )}
                 </div>
               )}
             </div>
