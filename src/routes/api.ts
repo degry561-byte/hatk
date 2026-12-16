@@ -1,4 +1,6 @@
-import { Router, type NextFunction, type Request, type Response } from 'express';
+import express, { Router, type NextFunction, type Request, type Response } from 'express';
+import fs from 'fs';
+import path from 'path';
 import { GoogleGenAI } from '@google/genai';
 import { and, desc, eq, gt, gte, ilike, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
@@ -1622,6 +1624,7 @@ apiRouter.get('/stories', optionalAuth, async (req: AuthRequest, res) => {
           ...r.story,
           author: publicUserProjection(r.author),
           viewCount: sViews.length,
+          hasViewed: Boolean(viewerId && sViews.some((v) => v.view.viewerId === viewerId)),
           viewers:
             viewerId === r.story.authorId
               ? sViews.map((v) => ({
@@ -3998,6 +4001,204 @@ apiRouter.delete('/admin/curation/items/:id', requireAuth, requireAdmin, async (
     res.json({ deleted: true });
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to delete curated item' });
+  }
+});
+
+// ==================== ANDROID APK RELEASE MANAGEMENT ====================
+
+const DOWNLOADS_DIR = path.resolve(process.cwd(), 'public', 'downloads');
+const APK_FILE_PATH = path.join(DOWNLOADS_DIR, 'HATK.apk');
+const APK_META_PATH = path.resolve(process.cwd(), 'data', 'app_release.json');
+
+interface ApkReleaseMeta {
+  version: string;
+  notes: string;
+  externalUrl: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+function readApkMeta(): ApkReleaseMeta {
+  try {
+    if (fs.existsSync(APK_META_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(APK_META_PATH, 'utf8'));
+      return {
+        version: typeof parsed.version === 'string' && parsed.version ? parsed.version : '1.0.0',
+        notes: typeof parsed.notes === 'string' ? parsed.notes : '',
+        externalUrl: typeof parsed.externalUrl === 'string' ? parsed.externalUrl : '',
+        updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+        updatedBy: typeof parsed.updatedBy === 'string' ? parsed.updatedBy : '',
+      };
+    }
+  } catch {
+    // ignore corrupted metadata
+  }
+  return { version: '1.0.0', notes: '', externalUrl: '', updatedAt: '', updatedBy: '' };
+}
+
+function writeApkMeta(meta: ApkReleaseMeta) {
+  const dir = path.dirname(APK_META_PATH);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  const tmp = `${APK_META_PATH}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(meta, null, 2), 'utf8');
+  fs.renameSync(tmp, APK_META_PATH);
+}
+
+function buildApkInfoPayload() {
+  const meta = readApkMeta();
+  if (fs.existsSync(APK_FILE_PATH)) {
+    const stat = fs.statSync(APK_FILE_PATH);
+    return {
+      available: true,
+      source: 'local' as const,
+      downloadUrl: '/downloads/HATK.apk',
+      fileName: 'HATK.apk',
+      sizeBytes: stat.size,
+      version: meta.version || '1.0.0',
+      notes: meta.notes || '',
+      updatedAt: meta.updatedAt || stat.mtime.toISOString(),
+    };
+  }
+  if (meta.externalUrl) {
+    return {
+      available: true,
+      source: 'external' as const,
+      downloadUrl: meta.externalUrl,
+      fileName: 'HATK.apk',
+      sizeBytes: null,
+      version: meta.version || '1.0.0',
+      notes: meta.notes || '',
+      updatedAt: meta.updatedAt || '',
+    };
+  }
+  return {
+    available: false,
+    source: null,
+    downloadUrl: '',
+    fileName: 'HATK.apk',
+    sizeBytes: null,
+    version: meta.version || '1.0.0',
+    notes: meta.notes || '',
+    updatedAt: meta.updatedAt || '',
+  };
+}
+
+apiRouter.get('/app/apk-info', (_req, res) => {
+  res.json(buildApkInfoPayload());
+});
+
+apiRouter.post(
+  '/admin/apk-upload',
+  requireAuth,
+  requireAdmin,
+  express.raw({
+    type: ['application/vnd.android.package-archive', 'application/octet-stream'],
+    limit: '80mb',
+  }),
+  async (req: AuthRequest, res) => {
+    try {
+      const admin = req.dbUser!;
+      const buf = req.body;
+      if (!Buffer.isBuffer(buf) || buf.length < 1024) {
+        return res.status(400).json({ error: 'يرجى اختيار ملف APK صالح.' });
+      }
+      // Standard APK files are ZIP archives beginning with magic bytes PK (0x50 0x4B)
+      if (buf[0] !== 0x50 || buf[1] !== 0x4b) {
+        return res.status(400).json({ error: 'الملف المرفوع ليس حزمة APK صالحة.' });
+      }
+
+      if (!fs.existsSync(DOWNLOADS_DIR)) {
+        fs.mkdirSync(DOWNLOADS_DIR, { recursive: true });
+      }
+      const tmpApk = `${APK_FILE_PATH}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmpApk, buf);
+      fs.renameSync(tmpApk, APK_FILE_PATH);
+
+      const rawVersion = String(req.headers['x-apk-version'] || '1.0.0').trim().slice(0, 32);
+      let decodedNotes = '';
+      try {
+        decodedNotes = decodeURIComponent(String(req.headers['x-apk-notes'] || '')).trim().slice(0, 500);
+      } catch {
+        decodedNotes = '';
+      }
+
+      writeApkMeta({
+        version: rawVersion || '1.0.0',
+        notes: decodedNotes,
+        externalUrl: '',
+        updatedAt: new Date().toISOString(),
+        updatedBy: admin.username,
+      });
+
+      await createAuditLog({
+        actorId: admin.id,
+        action: 'admin:apk_uploaded',
+        targetType: 'app_release',
+        details: `Uploaded HATK.apk (${(buf.length / (1024 * 1024)).toFixed(2)} MB, v${rawVersion || '1.0.0'})`,
+      });
+
+      res.json(buildApkInfoPayload());
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'فشل رفع ملف APK' });
+    }
+  }
+);
+
+apiRouter.post('/admin/apk-link', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const admin = req.dbUser!;
+    const rawUrl = String(req.body?.downloadUrl || '').trim();
+    const version = String(req.body?.version || '1.0.0').trim().slice(0, 32) || '1.0.0';
+    const notes = String(req.body?.notes || '').trim().slice(0, 500);
+
+    const safeUrl = sanitizeSafeUrl(rawUrl);
+    if (!safeUrl || !/^https?:\/\//i.test(safeUrl)) {
+      return res.status(400).json({ error: 'يرجى إدخال رابط تحميل مباشر صحيح يبدأ بـ https://' });
+    }
+
+    writeApkMeta({
+      version,
+      notes,
+      externalUrl: safeUrl,
+      updatedAt: new Date().toISOString(),
+      updatedBy: admin.username,
+    });
+
+    await createAuditLog({
+      actorId: admin.id,
+      action: 'admin:apk_link_updated',
+      targetType: 'app_release',
+      details: `Updated external APK download URL (v${version})`,
+    });
+
+    res.json(buildApkInfoPayload());
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'فشل حفظ رابط الـ APK' });
+  }
+});
+
+apiRouter.delete('/admin/apk', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const admin = req.dbUser!;
+    if (fs.existsSync(APK_FILE_PATH)) {
+      fs.unlinkSync(APK_FILE_PATH);
+    }
+    writeApkMeta({
+      version: '1.0.0',
+      notes: '',
+      externalUrl: '',
+      updatedAt: new Date().toISOString(),
+      updatedBy: admin.username,
+    });
+    await createAuditLog({
+      actorId: admin.id,
+      action: 'admin:apk_removed',
+      targetType: 'app_release',
+      details: 'Removed HATK APK download release',
+    });
+    res.json(buildApkInfoPayload());
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'فشل إزالة ملف APK' });
   }
 });
 

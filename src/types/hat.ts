@@ -147,6 +147,7 @@ export interface HatStory {
   createdAt: string;
   author: HatUser;
   viewCount: number;
+  hasViewed?: boolean;
   viewers: Array<HatUser & { reaction: string; viewedAt: string }>;
 }
 

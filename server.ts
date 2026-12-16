@@ -100,7 +100,8 @@ async function startServer() {
       origin === 'https://localhost' ||
       origin === 'http://localhost' ||
       origin === 'capacitor://localhost' ||
-      origin === 'http://127.0.0.1'
+      origin === 'http://127.0.0.1' ||
+      origin === 'https://hatk-studio.ai.studio'
     ) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
@@ -129,7 +130,8 @@ async function startServer() {
       if (
         origin === 'https://localhost' ||
         origin === 'http://localhost' ||
-        origin === 'capacitor://localhost'
+        origin === 'capacitor://localhost' ||
+        origin === 'https://hatk-studio.ai.studio'
       ) {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Vary', 'Origin');
@@ -141,10 +143,15 @@ async function startServer() {
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-      res.setHeader(
-        'Content-Disposition',
-        ext === '.pdf' ? 'attachment' : 'inline'
-      );
+      if (ext === '.apk') {
+        res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+        res.setHeader('Content-Disposition', 'attachment; filename="HATK.apk"');
+      } else {
+        res.setHeader(
+          'Content-Disposition',
+          ext === '.pdf' ? 'attachment' : 'inline'
+        );
+      }
       next();
     },
     express.static(uploadsPath, {
@@ -159,6 +166,48 @@ async function startServer() {
       _next: express.NextFunction
     ) => {
       res.status(404).json({ error: 'File not found' });
+    }
+  );
+
+  // Serve HATK Android APK releases from public/downloads in BOTH dev and production
+  const downloadsPath = path.resolve(__dirname, 'public', 'downloads');
+  app.use(
+    '/downloads',
+    (req: express.Request, res: express.Response, next: express.NextFunction) => {
+      const origin = req.headers.origin;
+      if (
+        origin === 'https://localhost' ||
+        origin === 'http://localhost' ||
+        origin === 'capacitor://localhost' ||
+        origin === 'https://hatk-studio.ai.studio'
+      ) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        return res.status(405).json({ error: 'Method not allowed' });
+      }
+      const ext = path.extname(req.path || '').toLowerCase();
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'no-cache');
+      if (ext === '.apk') {
+        res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+        res.setHeader('Content-Disposition', 'attachment; filename="HATK.apk"');
+      }
+      next();
+    },
+    express.static(downloadsPath, {
+      dotfiles: 'deny',
+      index: false,
+      fallthrough: false,
+    }),
+    (
+      _err: any,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      res.status(404).json({ error: 'APK file not found' });
     }
   );
 

@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       api_base_url:
-        description: 'Optional public HATK backend HTTPS URL (leave empty for On-Device Local Mode)'
+        description: 'Remote HATK backend HTTPS URL (VITE_API_BASE_URL)'
         required: false
-        default: ''
+        default: 'https://hatk-studio.ai.studio'
         type: string
 
 permissions:
@@ -56,7 +56,7 @@ jobs:
 
       - name: Build web bundle (Vite)
         env:
-          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || '' }}
+          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || 'https://hatk-studio.ai.studio' }}
         run: npm run build
 
       - name: Sync web assets with Capacitor Android

@@ -14,7 +14,6 @@ import {
   Mic,
   Paperclip,
   Phone,
-  PhoneIncoming,
   PhoneOff,
   Pin,
   Plus,
@@ -26,7 +25,6 @@ import {
   Trash2,
   Users,
   Video,
-  VideoOff,
   X,
 } from 'lucide-react';
 import { apiFetch, resolveMediaUrl } from '../lib/apiClient';
@@ -52,6 +50,7 @@ interface MessagesViewProps {
   lang: Language;
   wsLastEvent: any;
   onSendWs: (payload: Record<string, unknown>) => void;
+  onStartCall: (peer: HatUser, type: 'voice' | 'video') => void;
   onRequireAuth: () => void;
 }
 
@@ -60,6 +59,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
   lang,
   wsLastEvent,
   onSendWs,
+  onStartCall,
   onRequireAuth,
 }) => {
   const [conversations, setConversations] = useState<HatConversation[]>([]);
@@ -105,28 +105,6 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
   const [recSeconds, setRecSeconds] = useState(0);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const timerRef = useRef<number | null>(null);
-
-  // Voice / Video WebRTC Call state
-  const [activeCall, setActiveCall] = useState<{
-    type: 'voice' | 'video';
-    peer: HatUser;
-    muted: boolean;
-    camOff: boolean;
-    seconds: number;
-    connected: boolean;
-  } | null>(null);
-  const [incomingCall, setIncomingCall] = useState<{
-    fromUserId: number;
-    fromName: string;
-    callType: 'voice' | 'video';
-    sdp?: RTCSessionDescriptionInit;
-  } | null>(null);
-  const callVideoRef = useRef<HTMLVideoElement | null>(null);
-  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
-  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
-  const callStreamRef = useRef<MediaStream | null>(null);
-  const pcRef = useRef<RTCPeerConnection | null>(null);
-  const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -241,61 +219,8 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     }
   }, [activeConv?.id]);
 
-  const cleanupCallMedia = () => {
-    pcRef.current?.close();
-    pcRef.current = null;
-    pendingCandidatesRef.current = [];
-    callStreamRef.current?.getTracks().forEach((t) => t.stop());
-    callStreamRef.current = null;
-  };
-
   useEffect(() => {
-    return () => {
-      cleanupCallMedia();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!wsLastEvent) return;
-
-    if (wsLastEvent.type === 'call:signal') {
-      const sig = wsLastEvent.signal || {};
-      if (sig.status === 'ringing') {
-        setIncomingCall({
-          fromUserId: wsLastEvent.fromUserId,
-          fromName: wsLastEvent.fromName || 'HATK User',
-          callType: wsLastEvent.callType === 'video' ? 'video' : 'voice',
-          sdp: sig.sdp,
-        });
-      } else if (sig.status === 'accepted' && sig.sdp && pcRef.current) {
-        pcRef.current
-          .setRemoteDescription(new RTCSessionDescription(sig.sdp))
-          .then(async () => {
-            for (const c of pendingCandidatesRef.current) {
-              await pcRef.current?.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
-            }
-            pendingCandidatesRef.current = [];
-            setActiveCall((prev) => (prev ? { ...prev, connected: true } : prev));
-          })
-          .catch(() => {});
-      } else if (sig.candidate) {
-        if (pcRef.current && pcRef.current.remoteDescription) {
-          pcRef.current.addIceCandidate(new RTCIceCandidate(sig.candidate)).catch(() => {});
-        } else {
-          pendingCandidatesRef.current.push(sig.candidate);
-        }
-      } else if (sig.status === 'declined' || sig.status === 'ended') {
-        cleanupCallMedia();
-        setActiveCall(null);
-        setIncomingCall(null);
-        if (sig.status === 'declined') {
-          setInlineError(lang === 'ar' ? 'تم رفض المكالمة.' : 'Call was declined.');
-        }
-      }
-      return;
-    }
-
-    if (!activeConv) return;
+    if (!wsLastEvent || !activeConv) return;
     if (
       wsLastEvent.type === 'message:new' &&
       wsLastEvent.conversationId === activeConv.id
@@ -325,14 +250,6 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
       setTypingUser(wsLastEvent.isTyping ? wsLastEvent.displayName : null);
     }
   }, [wsLastEvent]);
-
-  useEffect(() => {
-    if (!activeCall) return;
-    const t = setInterval(() => {
-      setActiveCall((prev) => (prev ? { ...prev, seconds: prev.seconds + 1 } : null));
-    }, 1000);
-    return () => clearInterval(t);
-  }, [Boolean(activeCall)]);
 
   if (!currentUser) {
     return (
@@ -623,166 +540,11 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     }
   };
 
-  const createPeerConnection = (targetUserId: number, callType: 'voice' | 'video') => {
-    const pc = new RTCPeerConnection({
-      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-    });
-    pc.onicecandidate = (event) => {
-      if (event.candidate) {
-        onSendWs({
-          type: 'call:signal',
-          targetUserId,
-          callType,
-          signal: { candidate: event.candidate.toJSON() },
-        });
-      }
-    };
-    pc.ontrack = (event) => {
-      const remoteStream = event.streams[0];
-      if (!remoteStream) return;
-      if (callType === 'video' && remoteVideoRef.current) {
-        remoteVideoRef.current.srcObject = remoteStream;
-      } else if (remoteAudioRef.current) {
-        remoteAudioRef.current.srcObject = remoteStream;
-      }
-      setActiveCall((prev) => (prev ? { ...prev, connected: true } : prev));
-    };
-    pcRef.current = pc;
-    return pc;
-  };
-
-  const startCall = async (type: 'voice' | 'video') => {
-    if (!activeConv) return;
+  const startCall = (type: 'voice' | 'video') => {
+    if (!activeConv || !currentUser) return;
     const peer = activeConv.participants.find((p) => p.id !== currentUser.id);
     if (!peer) return;
-    setInlineError('');
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: type === 'video',
-      });
-      callStreamRef.current = stream;
-      const pc = createPeerConnection(peer.id, type);
-      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-
-      setActiveCall({ type, peer, muted: false, camOff: false, seconds: 0, connected: false });
-      onSendWs({
-        type: 'call:signal',
-        targetUserId: peer.id,
-        callType: type,
-        signal: { status: 'ringing', sdp: offer },
-      });
-      setTimeout(() => {
-        if (callVideoRef.current && stream) {
-          callVideoRef.current.srcObject = stream;
-        }
-      }, 100);
-    } catch {
-      cleanupCallMedia();
-      setInlineError(
-        lang === 'ar'
-          ? 'يرجى السماح بالوصول إلى الكاميرا والميكروفون لإجراء المكالمة.'
-          : 'Camera and Microphone access is required for calls.'
-      );
-    }
-  };
-
-  const answerCall = async () => {
-    if (!incomingCall) return;
-    setInlineError('');
-    const caller =
-      allUsers.find((u) => u.id === incomingCall.fromUserId) ||
-      ({
-        id: incomingCall.fromUserId,
-        displayName: incomingCall.fromName,
-        username: 'user',
-        avatarUrl: '',
-        bio: '',
-        websiteUrl: '',
-        coverUrl: '',
-        voiceIntroData: '',
-        voiceIntroDuration: 0,
-        isPrivate: false,
-        isVerified: false,
-        role: 'user',
-        lastSeenAt: '',
-        createdAt: '',
-      } as HatUser);
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: incomingCall.callType === 'video',
-      });
-      callStreamRef.current = stream;
-      const pc = createPeerConnection(incomingCall.fromUserId, incomingCall.callType);
-      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
-
-      if (incomingCall.sdp) {
-        await pc.setRemoteDescription(new RTCSessionDescription(incomingCall.sdp));
-        for (const c of pendingCandidatesRef.current) {
-          await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
-        }
-        pendingCandidatesRef.current = [];
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        onSendWs({
-          type: 'call:signal',
-          targetUserId: incomingCall.fromUserId,
-          callType: incomingCall.callType,
-          signal: { status: 'accepted', sdp: answer },
-        });
-      }
-
-      setActiveCall({
-        type: incomingCall.callType,
-        peer: caller,
-        muted: false,
-        camOff: false,
-        seconds: 0,
-        connected: true,
-      });
-      setIncomingCall(null);
-      setTimeout(() => {
-        if (callVideoRef.current && stream) {
-          callVideoRef.current.srcObject = stream;
-        }
-      }, 100);
-    } catch {
-      cleanupCallMedia();
-      setIncomingCall(null);
-      setInlineError(
-        lang === 'ar'
-          ? 'تعذر قبول المكالمة: تحقق من أذونات الكاميرا والميكروفون.'
-          : 'Failed to accept call: check camera/microphone permissions.'
-      );
-    }
-  };
-
-  const declineCall = () => {
-    if (!incomingCall) return;
-    onSendWs({
-      type: 'call:signal',
-      targetUserId: incomingCall.fromUserId,
-      callType: incomingCall.callType,
-      signal: { status: 'declined' },
-    });
-    setIncomingCall(null);
-  };
-
-  const endCall = () => {
-    if (activeCall) {
-      onSendWs({
-        type: 'call:signal',
-        targetUserId: activeCall.peer.id,
-        callType: activeCall.type,
-        signal: { status: 'ended' },
-      });
-    }
-    cleanupCallMedia();
-    setActiveCall(null);
+    onStartCall(peer, type);
   };
 
   const handleToggleSubscribeChannel = async (channelId: number) => {
@@ -843,10 +605,10 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
   const BackIcon = lang === 'ar' ? ArrowRight : ArrowLeft;
 
   return (
-    <SurfaceCard className="overflow-hidden grid grid-cols-1 lg:grid-cols-12 w-full min-w-0 h-[calc(100dvh-9.25rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] min-h-[420px] lg:h-[700px]">
+    <SurfaceCard className="overflow-hidden grid grid-cols-1 lg:grid-cols-12 w-full min-w-0 rounded-none border-x-0 border-t-0 shadow-none lg:rounded-3xl lg:border lg:shadow-sm dark:bg-[#050507] h-[calc(100dvh-3.375rem-4.15rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] min-h-[380px] lg:h-[700px]">
       {/* Left Conversation / Channel List */}
       <div
-        className={`min-w-0 w-full lg:col-span-4 lg:border-e border-[#111426]/[0.07] dark:border-white/[0.08] flex flex-col min-h-0 ${
+        className={`min-w-0 w-full lg:col-span-4 lg:border-e border-[#111426]/[0.07] dark:border-white/[0.08] flex flex-col min-h-0 bg-white dark:bg-[#050507] ${
           mobileThreadOpen ? 'hidden lg:flex' : 'flex'
         }`}
       >
@@ -1004,16 +766,18 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
         </div>
       </div>
 
-      {/* Right Active Thread or Channel Feed */}
+      {/* Right Active Thread or Channel Feed — Full-screen on mobile phones when opened */}
       <div
-        className={`min-w-0 w-full lg:col-span-8 flex flex-col min-h-0 ${
-          mobileThreadOpen ? 'flex' : 'hidden lg:flex'
+        className={`min-w-0 w-full max-w-full overflow-hidden lg:col-span-8 flex-col min-h-0 bg-white dark:bg-[#050507] ${
+          mobileThreadOpen
+            ? 'fixed inset-0 z-50 h-[100dvh] lg:static lg:z-auto lg:h-auto flex'
+            : 'hidden lg:flex'
         }`}
       >
         {filterMode === 'channels' ? (
           activeChannel ? (
             <>
-              <div className="px-4 py-3 border-b border-[#111426]/[0.07] dark:border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
+              <div className="px-4 pt-safe py-3 border-b border-[#111426]/[0.07] dark:border-white/[0.08] bg-white/95 dark:bg-[#0B0C10]/95 backdrop-blur-xl flex items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <button
                     type="button"
@@ -1051,7 +815,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                 </ActionButton>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#F4F5FA]/70 dark:bg-[#111426]/65">
+              <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#F4F5FA]/70 dark:bg-[#050507]">
                 {activeChannel.description && (
                   <div className="p-3 rounded-xl bg-white/90 dark:bg-white/[0.05] text-xs text-slate-600 dark:text-slate-300">
                     {activeChannel.description}
@@ -1111,7 +875,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
               {activeChannel.ownerId === currentUser.id && (
                 <form
                   onSubmit={handleBroadcastToChannel}
-                  className="p-3.5 border-t border-[#111426]/[0.07] dark:border-white/[0.08] flex items-center gap-2 bg-white dark:bg-[#181C32] shrink-0"
+                  className="px-2.5 py-2.5 sm:p-3.5 pb-safe border-t border-[#111426]/[0.07] dark:border-white/[0.08] flex items-center gap-1.5 sm:gap-2 w-full min-w-0 bg-white dark:bg-[#0B0C10] shrink-0"
                 >
                   <input
                     type="text"
@@ -1122,9 +886,9 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                         ? 'انشر تحديثاً لمشتركي القناة...'
                         : 'Broadcast message to subscribers...'
                     }
-                    className="flex-1 min-h-[44px] bg-[#F4F5FA] dark:bg-[#111426] border border-[#111426]/[0.08] dark:border-white/10 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:border-[#725CFF]"
+                    className="flex-1 min-w-0 w-full min-h-[44px] bg-[#F4F5FA] dark:bg-[#13141A] border border-[#111426]/[0.08] dark:border-white/10 rounded-xl px-3.5 py-2 text-sm text-[#111426] dark:text-white focus:outline-none focus:border-[#E11D48]"
                   />
-                  <ActionButton type="submit" size="sm" variant="turquoise">
+                  <ActionButton type="submit" size="sm" variant="primary" className="shrink-0">
                     <Send className="w-4 h-4" />
                   </ActionButton>
                 </form>
@@ -1141,13 +905,13 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
         ) : activeConv && activeInfo ? (
           <>
             {/* Thread Header */}
-            <div className="px-3.5 py-3 border-b border-[#111426]/[0.07] dark:border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
+            <div className="px-2.5 sm:px-3.5 pt-safe py-2.5 sm:py-3 border-b border-[#111426]/[0.07] dark:border-white/[0.08] bg-white/95 dark:bg-[#0B0C10]/95 backdrop-blur-xl flex items-center justify-between gap-1.5 sm:gap-2 w-full min-w-0 shrink-0">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
                 <button
                   type="button"
                   onClick={() => setMobileThreadOpen(false)}
                   aria-label="Back to conversations"
-                  className="lg:hidden min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-[#111426]/[0.05] dark:hover:bg-white/[0.06]"
+                  className="lg:hidden w-9 h-9 rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-[#111426]/[0.05] dark:hover:bg-white/[0.06] shrink-0"
                 >
                   <BackIcon className="w-5 h-5" />
                 </button>
@@ -1158,7 +922,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                   size="sm"
                   isOnline={activeInfo.peer?.isOnline}
                 />
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="font-semibold text-sm text-[#111426] dark:text-[#F4F5FA] flex items-center gap-1.5 truncate">
                     {activeConv.type === 'secret' && (
                       <ShieldCheck className="w-4 h-4 text-[#29D3C2] shrink-0" />
@@ -1179,12 +943,12 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
                 {activeConv.type === 'secret' && (
                   <button
                     type="button"
                     onClick={() => setVerifyKeyOpen(true)}
-                    className="min-h-[40px] px-2.5 rounded-xl bg-[#29D3C2]/15 text-[#111426] dark:text-[#29D3C2] text-xs font-semibold flex items-center gap-1"
+                    className="min-h-[36px] px-2 rounded-xl bg-[#29D3C2]/15 text-[#111426] dark:text-[#29D3C2] text-xs font-semibold flex items-center gap-1"
                   >
                     <KeyRound className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">
@@ -1215,7 +979,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => startCall('voice')}
-                  className="min-w-[40px] min-h-[40px] rounded-xl hover:bg-[#111426]/[0.05] dark:hover:bg-white/[0.06] flex items-center justify-center text-slate-600 dark:text-slate-300"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl hover:bg-[#111426]/[0.05] dark:hover:bg-white/[0.06] flex items-center justify-center text-slate-600 dark:text-slate-300"
                   title="Voice Call"
                 >
                   <Phone className="w-4 h-4" />
@@ -1223,7 +987,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => startCall('video')}
-                  className="min-w-[40px] min-h-[40px] rounded-xl hover:bg-[#111426]/[0.05] dark:hover:bg-white/[0.06] flex items-center justify-center text-slate-600 dark:text-slate-300"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl hover:bg-[#111426]/[0.05] dark:hover:bg-white/[0.06] flex items-center justify-center text-slate-600 dark:text-slate-300"
                   title="Video Call"
                 >
                   <Video className="w-4 h-4" />
@@ -1237,8 +1001,8 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                     });
                     loadConversations();
                   }}
-                  className={`min-w-[40px] min-h-[40px] rounded-xl hover:bg-[#111426]/[0.05] dark:hover:bg-white/[0.06] flex items-center justify-center ${
-                    activeConv.isPinned ? 'text-[#725CFF]' : 'text-slate-600 dark:text-slate-300'
+                  className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl hover:bg-[#111426]/[0.05] dark:hover:bg-white/[0.06] flex items-center justify-center ${
+                    activeConv.isPinned ? 'text-[#E11D48]' : 'text-slate-600 dark:text-slate-300'
                   }`}
                   title="Pin Chat"
                 >
@@ -1255,7 +1019,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                     setMobileThreadOpen(false);
                     loadConversations();
                   }}
-                  className="min-w-[40px] min-h-[40px] rounded-xl hover:bg-[#111426]/[0.05] dark:hover:bg-white/[0.06] flex items-center justify-center text-slate-600 dark:text-slate-300"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl hover:bg-[#111426]/[0.05] dark:hover:bg-white/[0.06] flex items-center justify-center text-slate-600 dark:text-slate-300"
                   title="Archive Chat"
                 >
                   <Archive className="w-4 h-4" />
@@ -1270,7 +1034,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
             )}
 
             {/* Messages Canvas */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#F4F5FA]/70 dark:bg-[#111426]/65">
+            <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-3 bg-[#F4F5FA]/70 dark:bg-[#050507]">
               {activeConv.type === 'secret' && (
                 <div className="text-center text-xs text-slate-500 py-2.5 px-4 rounded-xl bg-white/90 dark:bg-white/[0.05] max-w-md mx-auto">
                   <Lock className="w-3.5 h-3.5 inline me-1 text-[#29D3C2]" />
@@ -1292,10 +1056,10 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                     className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}
                   >
                     <div
-                      className={`max-w-[82%] sm:max-w-[74%] px-4 py-2.5 space-y-1.5 rounded-2xl ${
+                      className={`max-w-[84%] sm:max-w-[74%] px-4 py-2.5 space-y-1.5 rounded-2xl ${
                         isMine
-                          ? 'bg-[#725CFF] text-white rounded-ee-md shadow-sm shadow-[#725CFF]/20'
-                          : 'bg-white dark:bg-[#181C32] text-[#111426] dark:text-[#F4F5FA] border border-[#111426]/[0.07] dark:border-white/[0.08] rounded-es-md'
+                          ? 'bg-gradient-to-br from-[#EF4444] via-[#E11D48] to-[#9F1239] text-white rounded-ee-md shadow-sm shadow-[#E11D48]/25'
+                          : 'bg-white dark:bg-[#13141A] text-[#111426] dark:text-[#F4F5FA] border border-[#111426]/[0.07] dark:border-white/[0.08] rounded-es-md'
                       }`}
                     >
                       {isScheduledFuture && (
@@ -1459,7 +1223,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
             {/* Composer */}
             <form
               onSubmit={handleSendMessage}
-              className="p-3 sm:p-3.5 border-t border-[#111426]/[0.07] dark:border-white/[0.08] space-y-2 bg-white dark:bg-[#181C32] shrink-0"
+              className="px-2.5 py-2.5 sm:p-3.5 pb-safe border-t border-[#111426]/[0.07] dark:border-white/[0.08] space-y-2 bg-white dark:bg-[#0B0C10] w-full min-w-0 shrink-0"
             >
               {replyTo && (
                 <div className="flex items-center justify-between text-xs bg-[#F4F5FA] dark:bg-[#111426] px-3 py-2 rounded-xl">
@@ -1478,8 +1242,8 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
               )}
 
               {showFuturePicker && (
-                <div className="flex flex-wrap items-center gap-2 text-xs bg-[#725CFF]/10 px-3 py-2 rounded-xl">
-                  <CalendarClock className="w-4 h-4 text-[#725CFF]" />
+                <div className="flex flex-wrap items-center gap-2 text-xs bg-[#E11D48]/10 px-3 py-2 rounded-xl">
+                  <CalendarClock className="w-4 h-4 text-[#E11D48]" />
                   <span>{lang === 'ar' ? 'تسليم مستقبلي في:' : 'Deliver Future Message:'}</span>
                   <input
                     type="datetime-local"
@@ -1501,7 +1265,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
               )}
 
               {attachmentName && (
-                <div className="flex items-center justify-between text-xs bg-[#29D3C2]/15 px-3 py-2 rounded-xl">
+                <div className="flex items-center justify-between text-xs bg-[#E11D48]/15 px-3 py-2 rounded-xl">
                   <span className="truncate">{attachmentName}</span>
                   <button
                     type="button"
@@ -1515,10 +1279,10 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                 </div>
               )}
 
-              <div className="flex items-center gap-1.5 sm:gap-2">
+              <div className="flex items-center gap-1 sm:gap-2 w-full min-w-0">
                 {activeConv.type !== 'secret' && (
                   <>
-                    <label className="min-w-[40px] min-h-[44px] rounded-xl hover:bg-[#111426]/[0.05] dark:hover:bg-white/[0.06] flex items-center justify-center cursor-pointer text-slate-500 shrink-0">
+                    <label className="w-9 h-10 sm:w-10 sm:h-11 rounded-xl hover:bg-[#111426]/[0.05] dark:hover:bg-white/[0.06] flex items-center justify-center cursor-pointer text-slate-500 dark:text-slate-300 shrink-0">
                       <Paperclip className="w-4 h-4" />
                       <input type="file" onChange={handleFileAttach} className="hidden" />
                     </label>
@@ -1526,7 +1290,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                       type="button"
                       onClick={() => setShowFuturePicker(!showFuturePicker)}
                       title="Future Message"
-                      className="min-w-[40px] min-h-[44px] rounded-xl hover:bg-[#111426]/[0.05] dark:hover:bg-white/[0.06] flex items-center justify-center text-[#725CFF] shrink-0"
+                      className="w-9 h-10 sm:w-10 sm:h-11 rounded-xl hover:bg-[#111426]/[0.05] dark:hover:bg-white/[0.06] flex items-center justify-center text-[#E11D48] shrink-0"
                     >
                       <CalendarClock className="w-4 h-4" />
                     </button>
@@ -1534,7 +1298,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                       <button
                         type="button"
                         onClick={handleStopVoiceNote}
-                        className="px-3 min-h-[44px] rounded-xl bg-rose-500 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0"
+                        className="px-2.5 h-10 sm:h-11 rounded-xl bg-rose-500 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0"
                       >
                         <Square className="w-3 h-3 fill-current" />
                         <span className="tabular-nums">{recSeconds}s</span>
@@ -1544,7 +1308,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                         type="button"
                         onClick={handleStartVoiceNote}
                         title="Voice Note"
-                        className="min-w-[40px] min-h-[44px] rounded-xl hover:bg-[#111426]/[0.05] dark:hover:bg-white/[0.06] flex items-center justify-center text-slate-500 shrink-0"
+                        className="w-9 h-10 sm:w-10 sm:h-11 rounded-xl hover:bg-[#111426]/[0.05] dark:hover:bg-white/[0.06] flex items-center justify-center text-slate-500 dark:text-slate-300 shrink-0"
                       >
                         <Mic className="w-4 h-4" />
                       </button>
@@ -1575,11 +1339,11 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                       ? 'اكتب رسالة...'
                       : 'Write a message...'
                   }
-                  className="flex-1 min-h-[44px] bg-[#F4F5FA] dark:bg-[#111426] border border-[#111426]/[0.08] dark:border-white/10 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:border-[#725CFF]"
+                  className="flex-1 min-w-0 w-full min-h-[42px] sm:min-h-[44px] bg-[#F4F5FA] dark:bg-[#13141A] border border-[#111426]/[0.08] dark:border-white/10 rounded-xl px-3 py-2 text-sm text-[#111426] dark:text-white focus:outline-none focus:border-[#E11D48]"
                 />
                 <button
                   type="submit"
-                  className="min-w-[44px] min-h-[44px] rounded-xl bg-[#725CFF] hover:bg-[#624AF2] text-white flex items-center justify-center shrink-0 active:scale-95 transition-all"
+                  className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-gradient-to-br from-[#EF4444] via-[#E11D48] to-[#9F1239] text-white shadow-md shadow-[#E11D48]/30 flex items-center justify-center shrink-0 active:scale-95 transition-all"
                   aria-label="Send message"
                 >
                   <Send className="w-4 h-4" />
@@ -1773,134 +1537,6 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
           </div>
         </div>
       </BottomSheetDialog>
-
-      {/* Incoming WebRTC Call Modal */}
-      {incomingCall && !activeCall && (
-        <div className="fixed inset-0 z-50 bg-[#111426]/90 backdrop-blur-md flex items-center justify-center p-4 text-white">
-          <div className="w-full max-w-sm bg-[#181C32] border border-white/10 rounded-3xl p-6 text-center space-y-5">
-            <div className="w-16 h-16 mx-auto rounded-full bg-[#29D3C2]/20 text-[#29D3C2] flex items-center justify-center">
-              <PhoneIncoming className="w-7 h-7" />
-            </div>
-            <div>
-              <div className="text-xs font-semibold text-[#29D3C2]">
-                {incomingCall.callType === 'video'
-                  ? lang === 'ar'
-                    ? 'مكالمة فيديو واردة'
-                    : 'Incoming Video Call'
-                  : lang === 'ar'
-                  ? 'مكالمة صوتية واردة'
-                  : 'Incoming Voice Call'}
-              </div>
-              <h3 className="font-display font-bold text-xl mt-1">
-                {incomingCall.fromName}
-              </h3>
-            </div>
-            <div className="flex items-center justify-center gap-4">
-              <ActionButton variant="danger" onClick={declineCall}>
-                <PhoneOff className="w-4 h-4" />
-                {lang === 'ar' ? 'رفض' : 'Decline'}
-              </ActionButton>
-              <ActionButton variant="turquoise" onClick={answerCall}>
-                <Phone className="w-4 h-4" />
-                {lang === 'ar' ? 'رد' : 'Accept'}
-              </ActionButton>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Voice / Video WebRTC Call Modal */}
-      {activeCall && (
-        <div className="fixed inset-0 z-50 bg-[#111426]/95 backdrop-blur-md flex items-center justify-center p-4 text-white">
-          <div className="w-full max-w-md bg-[#181C32] border border-white/10 rounded-3xl p-6 flex flex-col items-center gap-5">
-            {activeCall.type === 'video' ? (
-              <div className="relative w-full aspect-video rounded-2xl bg-black overflow-hidden">
-                <video
-                  ref={remoteVideoRef}
-                  autoPlay
-                  playsInline
-                  className="w-full h-full object-cover"
-                />
-                <video
-                  ref={callVideoRef}
-                  autoPlay
-                  muted
-                  playsInline
-                  className="absolute bottom-2.5 end-2.5 w-24 aspect-video rounded-xl object-cover border border-white/25 bg-[#111426]"
-                />
-              </div>
-            ) : (
-              <>
-                <audio ref={remoteAudioRef} autoPlay className="hidden" />
-                <MediaAvatar
-                  src={activeCall.peer.avatarUrl}
-                  name={activeCall.peer.displayName}
-                  size="xl"
-                />
-              </>
-            )}
-
-            <div className="text-center">
-              <h3 className="font-display font-bold text-xl">
-                {activeCall.peer.displayName}
-              </h3>
-              <p className="text-xs text-[#29D3C2] font-mono tabular-nums mt-1">
-                {activeCall.connected
-                  ? 'WebRTC Connected'
-                  : lang === 'ar'
-                  ? 'جارٍ الرنين...'
-                  : 'Ringing...'}{' '}
-                · {Math.floor(activeCall.seconds / 60)}:
-                {String(activeCall.seconds % 60).padStart(2, '0')}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-4">
-              <button
-                type="button"
-                onClick={() => {
-                  const nextMuted = !activeCall.muted;
-                  callStreamRef.current
-                    ?.getAudioTracks()
-                    .forEach((t) => (t.enabled = !nextMuted));
-                  setActiveCall({ ...activeCall, muted: nextMuted });
-                }}
-                className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors ${
-                  activeCall.muted ? 'bg-rose-500' : 'bg-white/15'
-                }`}
-              >
-                <Mic className="w-5 h-5" />
-              </button>
-
-              {activeCall.type === 'video' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextOff = !activeCall.camOff;
-                    callStreamRef.current
-                      ?.getVideoTracks()
-                      .forEach((t) => (t.enabled = !nextOff));
-                    setActiveCall({ ...activeCall, camOff: nextOff });
-                  }}
-                  className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors ${
-                    activeCall.camOff ? 'bg-rose-500' : 'bg-white/15'
-                  }`}
-                >
-                  <VideoOff className="w-5 h-5" />
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={endCall}
-                className="w-14 h-12 rounded-full bg-rose-600 hover:bg-rose-500 flex items-center justify-center transition-colors"
-              >
-                <PhoneOff className="w-5 h-5" />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* New Channel Bottom Sheet */}
       <BottomSheetDialog

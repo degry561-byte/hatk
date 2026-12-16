@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   BarChart2,
+  Camera,
   Clapperboard,
   Film,
   Image as ImageIcon,
@@ -15,6 +16,7 @@ interface CreateMenuSheetProps {
   lang: Language;
   onClose: () => void;
   onSelectType: (type: ComposerPostType) => void;
+  onOpenCamera?: () => void;
 }
 
 export const CreateMenuSheet: React.FC<CreateMenuSheetProps> = ({
@@ -22,17 +24,26 @@ export const CreateMenuSheet: React.FC<CreateMenuSheetProps> = ({
   lang,
   onClose,
   onSelectType,
+  onOpenCamera,
 }) => {
   const isAr = lang === 'ar';
 
   const items: Array<{
-    type: ComposerPostType;
+    type: ComposerPostType | 'camera';
     title: string;
     subtitle: string;
     destination: string;
     icon: React.ComponentType<{ className?: string }>;
     accentClass: string;
   }> = [
+    {
+      type: 'camera',
+      title: isAr ? 'كاميرا فورية' : 'Live Camera',
+      subtitle: isAr ? 'التقاط صورة أو تصوير ريل مباشرة' : 'Snap a photo or record a Reel',
+      destination: isAr ? 'كاميرا HATK' : 'HATK Camera',
+      icon: Camera,
+      accentClass: 'bg-gradient-to-br from-[#EF4444] via-[#E11D48] to-[#9F1239] text-white shadow-sm shadow-[#E11D48]/35',
+    },
     {
       type: 'text',
       title: isAr ? 'منشور نصي' : 'Opinion Post',
@@ -99,7 +110,15 @@ export const CreateMenuSheet: React.FC<CreateMenuSheetProps> = ({
               type="button"
               onClick={() => {
                 onClose();
-                onSelectType(item.type);
+                if (item.type === 'camera') {
+                  if (onOpenCamera) {
+                    onOpenCamera();
+                  } else {
+                    onSelectType('photo');
+                  }
+                } else {
+                  onSelectType(item.type);
+                }
               }}
               className="p-3.5 rounded-2xl border border-slate-900/[0.08] dark:border-white/[0.08] bg-[#F6F7FA]/80 dark:bg-[#0C0D12]/90 hover:border-[#E11D48]/50 text-start transition-all active:scale-[0.98] flex flex-col gap-2.5"
             >

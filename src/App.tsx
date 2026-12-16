@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Capacitor } from '@capacitor/core';
 
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -24,6 +23,7 @@ import {
   User,
 } from 'lucide-react';
 import { AdminDashboardView } from './components/AdminDashboardView';
+import { CallOverlay } from './components/CallOverlay';
 import { ComposerModal } from './components/ComposerModal';
 import { CreateMenuSheet } from './components/CreateMenuSheet';
 import { ExploreView } from './components/ExploreView';
@@ -48,15 +48,12 @@ import {
   SurfaceCard,
 } from './components/ui/HatPrimitives';
 import { useAndroidSystem } from './hooks/useAndroidSystem';
+import { useCallManager } from './hooks/useCallManager';
 import { translations } from './i18n/translations';
 import {
   apiFetch,
-  getApiBaseUrl,
-  getCustomApiUrl,
   getFreshToken,
   getWebSocketUrl,
-  isStandaloneMobileMode,
-  setCustomApiUrl,
   setMemoryToken,
 } from './lib/apiClient';
 
@@ -114,6 +111,7 @@ export default function App() {
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerDefaultType, setComposerDefaultType] = useState<ComposerPostType>('text');
+  const [composerOpenCamera, setComposerOpenCamera] = useState(false);
   const [quotePost, setQuotePost] = useState<HatPost | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -125,15 +123,6 @@ export default function App() {
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regDisplayName, setRegDisplayName] = useState('');
-  const [serverConfigOpen, setServerConfigOpen] = useState(false);
-  const [serverUrlInput, setServerUrlInput] = useState(() => {
-    try {
-      return getCustomApiUrl() || getApiBaseUrl();
-    } catch {
-      return '';
-    }
-  });
-  const [serverUrlSaved, setServerUrlSaved] = useState('');
 
   // WebSocket state
   const wsRef = useRef<WebSocket | null>(null);
@@ -239,9 +228,9 @@ export default function App() {
     checkAuthSession();
   }, [checkAuthSession]);
 
-  // WebSocket connection when authenticated against a remote/web backend
+  // WebSocket connection when authenticated against backend
   useEffect(() => {
-    if (!currentUser || isStandaloneMobileMode()) {
+    if (!currentUser) {
       wsRef.current?.close();
       wsRef.current = null;
       return;
@@ -302,6 +291,14 @@ export default function App() {
       wsRef.current.send(JSON.stringify(payload));
     }
   };
+
+  const callManager = useCallManager({
+    currentUser,
+    lang,
+    wsLastEvent,
+    onSendWs: sendWs,
+    onNotice: (msg) => setFeedError(msg),
+  });
 
   const loadHomeData = async () => {
     setLoadingFeed(true);
@@ -605,9 +602,13 @@ export default function App() {
 
       {/* Main Desktop + Mobile Container */}
       <div
-        className={`w-full max-w-[1380px] mx-auto px-2.5 sm:px-6 lg:px-8 flex ${
+        className={`w-full max-w-[1380px] mx-auto flex ${
           compactMode ? 'gap-4' : 'gap-6'
-        } pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-10 pt-3 lg:pt-6`}
+        } ${
+          nav === 'chat'
+            ? 'px-0 pt-0 pb-[calc(4.15rem+env(safe-area-inset-bottom,0px))] lg:px-8 lg:pt-6 lg:pb-10'
+            : 'px-2.5 sm:px-6 lg:px-8 pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-10 pt-3 lg:pt-6'
+        }`}
       >
         {/* Desktop Left Rail */}
         <aside className="hidden lg:flex flex-col justify-between w-[248px] shrink-0 sticky top-6 h-[calc(100vh-3rem)]">
@@ -803,10 +804,10 @@ export default function App() {
           <AnimatePresence mode="wait">
             <motion.div
               key={nav}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              transition={{ duration: 0.14 }}
               className="w-full min-w-0"
             >
               {nav === 'home' && (
@@ -1228,6 +1229,7 @@ export default function App() {
                   lang={lang}
                   wsLastEvent={wsLastEvent}
                   onSendWs={sendWs}
+                  onStartCall={callManager.startCall}
                   onRequireAuth={() => setAuthModalOpen(true)}
                 />
               )}
@@ -1375,7 +1377,14 @@ export default function App() {
         onClose={() => setCreateMenuOpen(false)}
         onSelectType={(type) => {
           setQuotePost(null);
+          setComposerOpenCamera(false);
           setComposerDefaultType(type);
+          setComposerOpen(true);
+        }}
+        onOpenCamera={() => {
+          setQuotePost(null);
+          setComposerDefaultType('photo');
+          setComposerOpenCamera(true);
           setComposerOpen(true);
         }}
       />
@@ -1384,10 +1393,13 @@ export default function App() {
       <ComposerModal
         open={composerOpen}
         lang={lang}
+        currentUser={currentUser}
         quotePost={quotePost}
         defaultType={composerDefaultType}
+        initialOpenCamera={composerOpenCamera}
         onClose={() => {
           setComposerOpen(false);
+          setComposerOpenCamera(false);
           setQuotePost(null);
         }}
         onPublished={loadHomeData}
@@ -1544,87 +1556,6 @@ export default function App() {
             </form>
           )}
 
-          {/* Optional Server Endpoint Setting for Native Android App */}
-          {(Capacitor.isNativePlatform() || authError) && (
-            <div className="pt-2 border-t border-slate-900/[0.06] dark:border-white/[0.08] space-y-2">
-              {isStandaloneMobileMode() && (
-                <div className="text-[11px] text-emerald-500/90 font-medium">
-                  {lang === 'ar'
-                    ? '✓ وضع الهاتف المحلي مفعّل — يعمل التطبيق مباشرة بدون خادم خارجي.'
-                    : '✓ On-Device Local Mode active — works offline without an external server.'}
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={() => setServerConfigOpen((v) => !v)}
-                className="text-xs text-slate-500 dark:text-slate-400 hover:text-[#E11D48] font-medium flex items-center gap-1.5"
-              >
-                <Globe className="w-3.5 h-3.5" />
-                {lang === 'ar' ? 'إعداد رابط الخادم السحابي (اختياري)' : 'Configure Cloud Server URL (Optional)'}
-              </button>
-              {serverConfigOpen && (
-                <div className="mt-2 space-y-2">
-                  <input
-                    type="url"
-                    dir="ltr"
-                    value={serverUrlInput}
-                    onChange={(e) => {
-                      setServerUrlInput(e.target.value);
-                      setServerUrlSaved('');
-                    }}
-                    placeholder="https://your-hatk-server.com"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0C0D12] text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#E11D48]"
-                  />
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        try {
-                          setCustomApiUrl(serverUrlInput);
-                          setAuthError('');
-                          setServerUrlSaved(
-                            serverUrlInput.trim()
-                              ? (lang === 'ar' ? 'تم حفظ رابط الخادم' : 'Server URL saved')
-                              : (lang === 'ar' ? 'تم تفعيل وضع الهاتف المحلي' : 'Local device mode active')
-                          );
-                          loadHomeData();
-                        } catch (err: any) {
-                          setAuthError(err?.message || 'Invalid URL');
-                        }
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-[#E11D48]/15 text-[#E11D48] text-xs font-semibold"
-                    >
-                      {lang === 'ar' ? 'حفظ والاتصال' : 'Save & Connect'}
-                    </button>
-                    {Capacitor.isNativePlatform() && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCustomApiUrl('');
-                          setServerUrlInput('');
-                          setAuthError('');
-                          setCurrentUser(null);
-                          setServerUrlSaved(
-                            lang === 'ar'
-                              ? 'تم التبديل إلى وضع الهاتف المحلي'
-                              : 'Switched to local device mode'
-                          );
-                          loadHomeData();
-                        }}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-500 text-xs font-semibold"
-                      >
-                        {lang === 'ar' ? 'استخدام وضع الهاتف المحلي' : 'Use Local Device Mode'}
-                      </button>
-                    )}
-                  </div>
-                  {serverUrlSaved && (
-                    <div className="text-[11px] text-emerald-500 font-medium">{serverUrlSaved}</div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
           <ActionButton
             variant="ghost"
             size="sm"
@@ -1635,6 +1566,26 @@ export default function App() {
           </ActionButton>
         </div>
       </BottomSheetDialog>
+
+      {/* App-Wide Call Ringing, Timer & Active Call Overlay */}
+      <CallOverlay
+        lang={lang}
+        activeCall={callManager.activeCall}
+        incomingCall={callManager.incomingCall}
+        callStream={callManager.callStream}
+        allUsers={callManager.allUsers}
+        remoteVideoRef={callManager.remoteVideoRef}
+        callVideoRef={callManager.callVideoRef}
+        remoteAudioRef={callManager.remoteAudioRef}
+        onToggleMute={callManager.toggleMute}
+        onToggleSpeaker={callManager.toggleSpeaker}
+        onToggleVideo={callManager.toggleVideo}
+        onToggleMinimize={callManager.toggleMinimize}
+        onSwitchCamera={callManager.switchCamera}
+        onEndCall={callManager.endCall}
+        onAnswerCall={callManager.answerCall}
+        onDeclineCall={callManager.declineCall}
+      />
     </div>
   );
 }
